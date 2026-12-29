@@ -1,6 +1,7 @@
 """Test outcar."""
 
 import os
+from io import StringIO
 
 import numpy as np
 import pytest
@@ -300,6 +301,26 @@ def test_run_status(outcar_parser, expected):
     assert run_status['electronic_converged'] is expected[2]
     assert run_status['consistent_nelm_breach'] is expected[3]
     assert run_status['contains_nelm_breach'] is expected[4]
+
+
+@pytest.mark.parametrize(
+    'nelm, finished, consistent, contains',
+    [(3, True, False, False), (2, True, False, True), (2, False, True, True)],
+)
+def test_dfpt_run_status(nelm, finished, consistent, contains):
+    """Different DFPT perturbations can have the same ionic step index."""
+    outcar = f"""   NELM   = {nelm}
+ Iteration      1(   1)
+ Iteration      1(   2)
+ Iteration      1(   1)
+"""
+    if finished:
+        outcar += ' General timing and accounting informations for this job:\n'
+
+    run_status = Outcar(file_handler=StringIO(outcar)).get_run_status()
+    assert run_status['consistent_nelm_breach'] is consistent
+    assert run_status['contains_nelm_breach'] is contains
+    assert run_status['last_iteration_index'] == [1, 1]
 
 
 def test_crashed_outcar(outcar_parser):

@@ -106,18 +106,19 @@ class Outcar(BaseParser):
         params = {'ibrion': -1}
         finished = False
         iter_counter = None
-        nelec_steps = {}
+        nelec_steps = []
 
         for index, line in enumerate(outcar):
             # Check the iteration counter
             match = re.search(r'Iteration *(\d+)\( *(\d+)\)', line)
             if match:
-                iter_counter = [int(match.group(1)), int(match.group(2))]
-                # Increment the counter
-                if iter_counter[0] in nelec_steps:
-                    nelec_steps[iter_counter[0]] += 1
+                ionic_step, electronic_step = map(int, match.groups())
+                # DFPT can start a new SCF cycle without changing the ionic step index.
+                if iter_counter is None or ionic_step != iter_counter[0] or electronic_step == 1:
+                    nelec_steps.append(electronic_step)
                 else:
-                    nelec_steps[iter_counter[0]] = 1
+                    nelec_steps[-1] = electronic_step
+                iter_counter = [ionic_step, electronic_step]
                 continue
             # Record the NELM / NSW requested
             utils.match_integer_param(self._data['run_status'], 'NSW', line)
@@ -246,18 +247,15 @@ class Outcar(BaseParser):
                 # number of electronic steps, thus the electronic self consistent cycle is considered converged
                 run_status['electronic_converged'] = True
 
-        # Check for consistent electronic convergence problems. VASP will not break when NELM is reached during
-        # the relaxation, it will simply consider it converged. We need to detect this, which is done
-        # by checking if there are any single run that have reached NELM in the history or if NELM
-        # has been consistently reached.
-        mask = [value >= nelm for sc_idx, value in sorted(nelec_steps.items(), key=lambda x: x[0])]
-        if (finished and all(mask)) or (not finished and all(mask[:-1]) and iter_counter[0] > 1):
-            # We have consistently reached NELM. Excluded the last iteration,
-            # as the calculation may not be finished
-            run_status['consistent_nelm_breach'] = True
+        mask = [steps >= nelm for steps in nelec_steps]
         if any(mask):
-            # We have at least one ionic step where NELM was reached.
             run_status['contains_nelm_breach'] = True
+
+        # Ignore the last SCF cycle when checking for consistent breaches if it may be incomplete.
+        if not finished:
+            mask = mask[:-1]
+        if mask and all(mask):
+            run_status['consistent_nelm_breach'] = True
 
         self._data['run_stats'] = self._parse_timings_memory(outcar[-50:])
 
@@ -358,10 +356,8 @@ class Outcar(BaseParser):
             contain timing information in the end of the OUTCAR. The key `ionic_converged` is
             True if the number of ionic steps detected is smaller than the supplied NSW.
             The key `electronic_converged` is True if the number of electronic steps is smaller than
-            NELM (defaults to 60 in VASP). It is also possible to check if all the ionic steps
-            did reached NELM and thus did not converged if the key `consistent_nelm_breach` is True,
-            while `contains_nelm_breach` is True if one or more ionic steps reached NELM and thus
-            did not converge electronically.
+            NELM (defaults to 60 in VASP). The key `consistent_nelm_breach` is True if all completed
+            SCF cycles reached NELM, while `contains_nelm_breach` is True if any cycle reached NELM.
 
         """
 
