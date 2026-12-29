@@ -91,6 +91,50 @@ def test_outcar_symmetry(outcar_parser):
     assert symmetry['symmetrized_cell_type']['dynamic'] == test
 
 
+@pytest.mark.parametrize('outcar_parser', ['OUTCAR.efg'], indirect=['outcar_parser'])
+def test_outcar_efg(outcar_parser):
+    """Check the tensor components, principal values and axes in VASP order."""
+    efg = outcar_parser.get_efg()
+    np.testing.assert_allclose(efg['efg'], [[-1.632, -0.568, 2.2, -1.824, 1.44, -1.92], [1, -3, 2, 0, 0, 0]])
+    np.testing.assert_allclose(efg['efg_diag'], [[-3, -1, 4, 0.5], [2, 1, -3, 0.333]])
+    np.testing.assert_allclose(
+        efg['efg_eigenvectors'],
+        [
+            [[0.8, 0.6, 0], [-0.48, 0.64, 0.6], [0.36, -0.48, 0.8]],
+            [[0, 0, 1], [1, 0, 0], [0, 1, 0]],
+        ],
+    )
+
+
+def test_outcar_no_efg(outcar_parser):
+    """The EFG quantities are optional."""
+    assert outcar_parser.get_efg() == {'efg': None, 'efg_diag': None, 'efg_eigenvectors': None}
+
+
+@pytest.fixture
+def efg_text():
+    """Return a short OUTCAR containing two ions with EFGs."""
+    with open(os.path.join(os.path.dirname(__file__), 'OUTCAR.efg')) as handle:
+        return handle.read()
+
+
+def test_outcar_efg_incomplete(efg_text):
+    """A truncated eigenvector must not discard the two complete EFG tables."""
+    truncated = efg_text.rsplit(' zz ', 1)[0] + ' zz 0.000'
+    efg = Outcar(file_handler=StringIO(truncated)).get_efg()
+    assert efg['efg'].shape == (2, 6)
+    assert efg['efg_diag'].shape == (2, 4)
+    assert efg['efg_eigenvectors'] is None
+
+
+def test_outcar_efg_mismatched_ions(efg_text):
+    """Do not pair a tensor with the principal values of another ion."""
+    mismatched = efg_text.replace('2       2.000', '1       2.000')
+    efg = Outcar(file_handler=StringIO(mismatched)).get_efg()
+    assert efg['efg'] is None
+    assert efg['efg_diag'] is None
+
+
 def test_outcar_elastic(outcar_parser):
     """Check if parser returns correct elastic moduli entries."""
 

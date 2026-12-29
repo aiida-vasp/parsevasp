@@ -44,6 +44,7 @@ class Outcar(BaseParser):
 
         self._data = {
             'elastic_moduli': {'non-symmetrized': None, 'symmetrized': None, 'total': None},
+            'efg': {'efg': None, 'efg_diag': None, 'efg_eigenvectors': None},
             'symmetry': {
                 'num_space_group_operations': {'static': [], 'dynamic': []},
                 'original_cell_type': {'static': [], 'dynamic': []},
@@ -107,6 +108,7 @@ class Outcar(BaseParser):
         finished = False
         iter_counter = None
         nelec_steps = []
+        nions = None
 
         for index, line in enumerate(outcar):
             # Check the iteration counter
@@ -148,6 +150,13 @@ class Outcar(BaseParser):
                     self._data['symmetry']['symmetrized_cell_type'][config].append(outcar[index + 1].strip().lower())
                 if line.strip().startswith('Subroutine GETGRP returns'):
                     self._data['symmetry']['num_space_group_operations'][config].append(int(line.strip().split()[4]))
+
+            if 'NIONS' in line:
+                match = re.search(r'\bNIONS\s*=\s*(\d+)', line)
+                if match:
+                    nions = int(match.group(1))
+            if 'Electric field gradients (V/A^2)' in line:
+                self._parse_efg(outcar, index, nions)
 
             # then the elastic tensors etc. in kBar
             if line.strip().startswith('ELASTIC MODULI  (kBar)'):
@@ -297,6 +306,20 @@ class Outcar(BaseParser):
         elastic = self._data['elastic_moduli']
         return elastic
 
+    def get_efg(self):
+        """Return the electric field gradients for each ion in VASP order.
+
+        Returns
+        -------
+        efg : dict
+            `efg` contains the six tensor components (xx, yy, zz, xy, xz, yz)
+            in V/Angstrom^2. `efg_diag` contains the three principal values
+            in the same units followed by the dimensionless asymmetry.
+            `efg_eigenvectors` contains one 3 x 3 matrix per ion, with the
+            principal axes as rows. Missing quantities are None.
+        """
+        return self._data['efg']
+
     def get_magnetization(self):
         """
         Return the magnetization of the cell.
@@ -365,6 +388,51 @@ class Outcar(BaseParser):
 
         status = self._data['run_status']
         return status
+
+    def _parse_efg(self, outcar, start, nions):
+        """Read the two EFG tables and the optional eigenvectors in the same block."""
+        lines = (outcar[i].strip() for i in range(start + 1, len(outcar)))
+        lines = filter(None, lines)
+
+        def read_table(width):
+            rows = []
+            for line in lines:
+                if line.startswith('---'):
+                    if rows:
+                        return np.asarray(rows, dtype=float)
+                elif not line.startswith(('ion', '(convention:')):
+                    fields = line.split()
+                    if len(fields) != width + 1 or fields[0] != str(len(rows) + 1):
+                        return None
+                    rows.append(fields[1:])
+            return None
+
+        try:
+            tensors = read_table(6)
+            if tensors is None or (nions is not None and len(tensors) != nions):
+                return
+            if not next(lines, '').startswith('Electric field gradients after diagonalization'):
+                return
+            diagonal = read_table(4)
+            if diagonal is None or len(diagonal) != len(tensors):
+                return
+            self._data['efg'] = {'efg': tensors, 'efg_diag': diagonal, 'efg_eigenvectors': None}
+
+            if next(lines, '') != 'Eigenvectors':
+                return
+            rows = (line.split() for line in lines if not line.startswith('---'))
+            vectors = []
+            for ion in range(1, len(tensors) + 1):
+                if next(rows, []) != ['ion', str(ion)]:
+                    return
+                for axis in ('xx', 'yy', 'zz'):
+                    fields = next(rows, [])
+                    if len(fields) != 4 or fields[0] != axis:
+                        return
+                    vectors.append(fields[1:])
+            self._data['efg']['efg_eigenvectors'] = np.asarray(vectors, dtype=float).reshape(-1, 3, 3)
+        except ValueError:
+            self._logger.warning('Could not parse the electric field gradients.')
 
     @staticmethod
     def _parse_timings_memory(timing_lines):
