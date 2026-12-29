@@ -124,7 +124,9 @@ class Outcar(BaseParser):
             utils.match_integer_param(params, 'IBRION', line)
             utils.match_integer_param(self._data['run_status'], 'NELM', line)
             if 'NBANDS=' in line:
-                self._data['run_status']['nbands'] = int(line.split('NBANDS=')[1].strip())
+                nbands = line.split('NBANDS=')[1].strip()
+                if nbands:
+                    self._data['run_status']['nbands'] = int(nbands)
             # Test if the end of execution has reached
             if 'timing and accounting informations' in line:
                 self._data['run_status']['finished'] = True

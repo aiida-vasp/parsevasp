@@ -1,6 +1,7 @@
 """Test outcar."""
 
 import os
+from io import StringIO
 
 import numpy as np
 import pytest
@@ -258,6 +259,17 @@ def test_outcar_timing_information(outcar_parser_file_objects):
     assert timings['mem_usage_grid'] == 903.0
     assert timings['mem_usage_one-center'] == 6.0
     assert timings['mem_usage_wavefun'] == 559.0
+
+
+def test_empty_nbands():
+    """VASP 6.3 can print a second NBANDS entry without a value."""
+    outcar = StringIO(
+        '   NELM   =     60;\n'
+        '   number of bands    NBANDS=     16\n'
+        '   number of bands    NBANDS=\n'
+        '   Iteration      1(   1)\n'
+    )
+    assert Outcar(file_handler=outcar).get_run_status()['nbands'] == 16
 
 
 def test_run_stats(outcar_parser):
